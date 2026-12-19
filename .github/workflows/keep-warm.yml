@@ -1,8 +1,10 @@
 # Keeps the CHATZONE free instance awake through the day and lets it sleep at
 # night. Morocco is UTC+1 outside Ramadan, so 06:00-23:00 UTC is 07:00-00:00 in
-# Casablanca. A ping every five minutes inside that window, nothing outside it:
-# five rather than ten because GitHub can delay a scheduled run by a few
-# minutes and Render sleeps after fifteen idle minutes.
+# Casablanca. A ping every five minutes inside that window, nothing outside it.
+# GitHub runs a scheduled workflow on a best-effort basis and in practice
+# delivers these far less often than every five minutes, so the instance is
+# usually asleep when the ping arrives; the wake takes 30 to 60 seconds, which
+# is why the loop below is patient instead of giving up after one minute.
 name: keep-warm
 
 on:
@@ -20,18 +22,23 @@ concurrency:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Ping the app
         run: |
-          for attempt in 1 2 3; do
-            code=$(curl -sS --max-time 60 -o /tmp/health.json -w '%{http_code}' "https://chatzone-mdie.onrender.com/api/health?warm=$RANDOM" || true)
+          # Five tries, thirty seconds apart: about two and a half minutes,
+          # which is longer than a cold start and short enough that the runner
+          # never sits on the job.
+          for attempt in 1 2 3 4 5; do
+            code=$(curl -sS --max-time 45 -o /tmp/health.json -w '%{http_code}' "https://chatzone-mdie.onrender.com/api/health?warm=$RANDOM" || true)
             echo "attempt $attempt: HTTP $code"
             if [ "$code" = "200" ]; then
               cat /tmp/health.json
               echo
               exit 0
             fi
-            sleep 20
+            if [ "$attempt" -lt 5 ]; then
+              sleep 30
+            fi
           done
-          echo "::warning::CHATZONE did not answer 200 within three attempts"
+          echo "::warning::CHATZONE did not answer 200 within five attempts over two and a half minutes"
